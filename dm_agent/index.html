@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>मेरा DM एजेंट</title>
+<style>
+:root{--bg:#f4f5f2;--card:#fff;--ink:#1c2420;--dim:#66706a;--line:#dde1da;--go:#1f6b4a;--soft:#e4efe8;--warn:#9a4b12;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#131815;--card:#1c231f;--ink:#e8ede9;--dim:#99a59e;--line:#303a34;--go:#5dbb8b;--soft:#22342b;--warn:#e79a5c;color-scheme:dark}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,"Noto Sans Devanagari",sans-serif}
+main{max-width:680px;margin:auto;padding:16px 16px 48px}h1{font-size:22px;margin:4px 0 12px}h2{font-size:17px;margin:28px 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px}
+textarea,input,select{width:100%;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px}
+textarea{resize:vertical;min-height:70px}
+button{font:inherit;min-height:44px;padding:8px 16px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button.go{background:var(--go);border-color:var(--go);color:var(--card);font-weight:600}button:disabled{opacity:.5}
+:focus-visible{outline:2px solid var(--go);outline-offset:2px}
+.row{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}.dim{color:var(--dim);font-size:14px}.warn{color:var(--warn);font-size:14px}
+.msg{padding:8px 12px;border-radius:12px;margin:6px 0;max-width:88%;width:fit-content;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg)}
+.msg.me{margin-left:auto;background:var(--soft)}#log{max-height:45vh;overflow:auto}
+.chat{display:block;width:100%;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+label{display:block;margin:12px 0 4px}
+</style></head><body><main>
+<h1>मेरा DM एजेंट</h1>
+<form id="login" class="card" hidden><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required>
+<p class="warn" id="loginErr" role="alert"></p><button class="go">खोलें</button></form>
+<div id="home" hidden>
+<p class="dim" id="status"></p>
+<section class="card"><div id="log" aria-live="polite"></div>
+<form id="cmd"><label for="text">क्या भेजना है?</label><textarea id="text" required placeholder="जैसे: Ramesh को WhatsApp पर भेजो कि कल 11 बजे आऊँगा"></textarea>
+<div class="row"><button class="go">भेजो</button></div></form></section>
+<h2>मंज़ूरी के लिए जवाब</h2><div id="drafts"></div>
+<h2>हाल की बातचीत</h2><div id="chats"></div>
+<h2>Settings</h2><form id="settings" class="card">
+<label for="ig">Instagram DM आने पर</label><select id="ig"></select>
+<label for="wa">WhatsApp message आने पर</label><select id="wa"></select>
+<label for="about">आपके बारे में (काम, रेट, समय, पता)। एजेंट सिर्फ़ यही जानकारी बताएगा।</label><textarea id="about" rows="7"></textarea>
+<div class="row"><button class="go">Save करें</button><span id="saved" class="dim" role="status"></span></div></form>
+</div></main>
+<script>
+const $=id=>document.getElementById(id);
+const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
+async function api(path,body){
+  const r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const d=await r.json().catch(()=>({}));
+  if(r.status===401&&path!=='/api/login'){$('home').hidden=true;$('login').hidden=false}
+  if(!r.ok)throw new Error(typeof d.detail==='string'?d.detail:'कुछ गड़बड़ हुई ('+r.status+')');return d}
+const btn=(label,cls,fn)=>{const b=el('button',cls,label);b.type='button';b.onclick=async()=>{b.disabled=true;try{await fn()}finally{b.disabled=false}};return b};
+const say=(text,me)=>{const m=el('div','msg'+(me?' me':''),text);$('log').append(m);$('log').scrollTop=1e9;return m};
+for(const s of ['ig','wa'])for(const [v,t] of [['off','कुछ मत करो'],['draft','जवाब लिखो, भेजने से पहले मुझसे पूछो'],['auto','खुद जवाब भेजो']]){const o=el('option','',t);o.value=v;$(s).append(o)}
+let seen='',loaded=false;
+async function refresh(){
+  const s=await api('/api/state');$('login').hidden=true;$('home').hidden=false;
+  $('status').textContent=['instagram','whatsapp'].map(c=>c+(s.channels.includes(c)?' ✅':' ❌ जुड़ा नहीं')).join('   ');
+  if(!loaded){$('ig').value=s.settings.instagram_mode;$('wa').value=s.settings.whatsapp_mode;$('about').value=s.settings.about;loaded=true}
+  const key=JSON.stringify([s.drafts,s.chats]);
+  if(key===seen||$('drafts').contains(document.activeElement))return;seen=key;
+  $('drafts').replaceChildren(...(s.drafts.length?s.drafts.map(draft):[el('p','dim','अभी कोई जवाब बाकी नहीं।')]));
+  $('chats').replaceChildren(...(s.chats.length?s.chats.map(chat):[el('p','dim','अभी कोई message नहीं आया।')]))}
+function draft(d){
+  const c=el('div','card'),t=el('textarea');t.value=d.text;t.setAttribute('aria-label','जवाब');const err=el('p','warn',d.note);err.setAttribute('role','status');
+  const last=el('div','msg');api('/api/history?channel='+d.channel+'&user_id='+encodeURIComponent(d.user_id)).then(h=>{const m=h.filter(x=>x.direction==='in').pop();last.textContent=m?m.text:''}).catch(()=>{});
+  const run=async(path,body)=>{try{await api(path,body);c.remove();seen='';await refresh()}catch(e){err.textContent=e.message}};
+  const row=el('div','row');row.append(btn('भेजें','go',()=>run('/api/drafts/'+d.id+'/send',{text:t.value})),btn('हटाएँ','',()=>run('/api/drafts/'+d.id+'/discard',{})));
+  c.append(el('strong','',(d.name||d.user_id)+' · '+d.channel),last,t,err,row);return c}
+function chat(c){
+  const w=el('div','card'),box=el('div');box.hidden=true;
+  const b=btn((c.name||c.user_id)+' · '+c.channel+': '+c.last_text,'chat',async()=>{
+    if(box.hidden)box.replaceChildren(...(await api('/api/history?channel='+c.channel+'&user_id='+encodeURIComponent(c.user_id))).map(m=>el('div','msg'+(m.direction==='out'?' me':''),m.text)));
+    box.hidden=!box.hidden;b.setAttribute('aria-expanded',!box.hidden)});b.setAttribute('aria-expanded','false');w.append(b,box);return w}
+$('cmd').onsubmit=async e=>{e.preventDefault();const text=$('text').value.trim();if(!text)return;
+  const b=e.submitter||$('cmd').querySelector('button');b.disabled=true;$('text').value='';say(text,true);const wait=say('…');
+  try{const r=await api('/api/command',{text});wait.textContent=r.reply;
+    if(r.choices){const row=el('div','row');for(const p of r.choices)row.append(btn(p.name+' · '+p.channel+(p.name===p.user_id?'':' · '+p.user_id),'',async()=>{
+      row.remove();try{await api('/api/send',{channel:p.channel,user_id:p.user_id,text:r.text});say('✅ '+p.name+' को भेज दिया')}catch(x){say('❌ '+x.message)}}));
+      row.append(btn('रहने दो','',()=>row.remove()));$('log').append(row);$('log').scrollTop=1e9}
+  }catch(x){wait.textContent='❌ '+x.message;$('text').value=text}finally{b.disabled=false}refresh().catch(()=>{})};
+$('settings').onsubmit=async e=>{e.preventDefault();try{await api('/api/settings',{instagram_mode:$('ig').value,whatsapp_mode:$('wa').value,about:$('about').value});$('saved').textContent='Save हो गया'}catch(x){$('saved').textContent=x.message}};
+$('login').onsubmit=async e=>{e.preventDefault();try{await api('/api/login',{password:$('pw').value});$('pw').value='';$('loginErr').textContent='';await refresh()}catch(x){$('loginErr').textContent=x.message}};
+refresh().catch(()=>{});setInterval(()=>{if(!$('home').hidden)refresh().catch(()=>{})},5000);
+</script></body></html>

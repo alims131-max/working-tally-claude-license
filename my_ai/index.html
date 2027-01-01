@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My AI</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --bg:#f6f7f4; --panel:#fff; --text:#1b211c; --muted:#5d685f; --line:#d9dfd8; --accent:#2f6b3c; --on:#fff; --err:#a32a1e; }
+@media (prefers-color-scheme: dark) { :root { --bg:#141815; --panel:#1e2420; --text:#e7ece7; --muted:#9ba79d; --line:#323b34; --accent:#8fce9b; --on:#10200f; --err:#ff9d90; } }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin:0; height:100dvh; display:flex; flex-direction:column; background:var(--bg); color:var(--text); font:16px/1.55 system-ui, sans-serif; }
+header, main > *, form { width:100%; max-width:760px; margin-inline:auto; padding-inline:16px; }
+header { display:flex; align-items:center; justify-content:space-between; padding-block:12px; }
+h1 { font-size:18px; margin:0; }
+main { flex:1; overflow-y:auto; }
+button { font:inherit; color:inherit; background:none; border:1px solid var(--line); border-radius:8px; padding:8px 14px; cursor:pointer; }
+button:disabled { opacity:.5; cursor:default; }
+:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+#welcome { padding-top:16vh; }
+#welcome h2 { font-size:28px; margin:0 0 4px; }
+#welcome p { color:var(--muted); margin:0 0 20px; }
+#ideas { display:flex; flex-wrap:wrap; gap:8px; }
+#ideas button { background:var(--panel); }
+.msg { padding-block:10px; overflow-wrap:anywhere; }
+.msg .body { white-space:pre-wrap; }
+.user { display:flex; flex-direction:column; align-items:flex-end; gap:6px; }
+.user .body { background:var(--accent); color:var(--on); border-radius:14px; padding:8px 14px; max-width:85%; }
+.msg img { max-width:220px; max-height:220px; border-radius:10px; }
+.msg pre { white-space:pre-wrap; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; margin:8px 0; font-size:14px; }
+.waiting { color:var(--muted); }
+.error { color:var(--err); }
+form { padding-block:8px 16px; }
+#box { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:10px; }
+textarea:focus-visible { outline:0; }
+#box:focus-within { border-color:var(--accent); }
+textarea { width:100%; border:0; outline:0; resize:none; background:none; color:inherit; font:inherit; padding:4px 6px; max-height:180px; }
+.row { display:flex; align-items:center; gap:10px; margin-top:6px; }
+.row label { display:flex; align-items:center; gap:6px; font-size:14px; color:var(--muted); }
+#send { margin-left:auto; background:var(--accent); color:var(--on); border-color:var(--accent); }
+#photo { display:flex; align-items:center; gap:10px; font-size:14px; padding:4px 6px 8px; }
+#photo img { height:48px; border-radius:6px; }
+#think { accent-color:var(--accent); }
+</style>
+</head>
+<body>
+<header><h1>My AI</h1><button id="new" type="button">New chat</button></header>
+<main id="main">
+  <section id="welcome">
+    <h2>Bolo yaar, kya help chahiye?</h2>
+    <p>Ask in Hindi, English or Hinglish. You can add a photo too.</p>
+    <div id="ideas">
+      <button type="button">Write a WhatsApp message to a customer</button>
+      <button type="button">Ek simple diet plan batao</button>
+      <button type="button">Explain GST in easy words</button>
+    </div>
+  </section>
+  <div id="log" aria-live="polite"></div>
+</main>
+<form id="form">
+  <div id="box">
+    <div id="photo" hidden><img alt="Attached photo"><button type="button" id="unphoto">Remove photo</button></div>
+    <textarea id="text" rows="1" placeholder="Type your message" aria-label="Message" autofocus></textarea>
+    <div class="row">
+      <button type="button" id="add">Add photo</button>
+      <label><input type="checkbox" id="think"> Think longer</label>
+      <button id="send">Send</button>
+    </div>
+  </div>
+  <input type="file" id="file" accept="image/png,image/jpeg" hidden>
+</form>
+<script>
+const $ = id => document.getElementById(id);
+const main = $("main"), log = $("log"), text = $("text"), send = $("send");
+let history = [], photo = null, running = null;
+
+// Model text is only ever added as text nodes, never as HTML.
+function render(el, value) {
+  el.replaceChildren();
+  value.split(/\n*```/).forEach((part, i) => {
+    if (i % 2) {
+      const pre = document.createElement("pre");
+      pre.textContent = part.replace(/^\w*\n/, "").trimEnd();
+      el.append(pre);
+    } else {
+      (i ? part.replace(/^\n+/, "") : part).split(/\*\*(.+?)\*\*/g).forEach((piece, j) => {
+        if (j % 2) { const b = document.createElement("strong"); b.textContent = piece; el.append(b); }
+        else el.append(piece.replace(/^#{1,6} /gm, "").replace(/^(\s*)[*-] /gm, "$1• "));
+      });
+    }
+  });
+}
+
+function addMessage(role, value, image) {
+  const msg = document.createElement("div"), body = document.createElement("div");
+  msg.className = "msg " + role;
+  body.className = "body";
+  if (image) { const img = new Image(); img.src = image; img.alt = "Your photo"; msg.append(img); }
+  body.textContent = value;
+  if (value || role !== "user") msg.append(body);
+  log.append(msg);
+  main.scrollTop = main.scrollHeight;
+  return body;
+}
+
+function setPhoto(url) {
+  photo = url;
+  $("photo").hidden = !url;
+  if (url) $("photo").firstElementChild.src = url;
+  $("file").value = "";
+}
+
+function resize() { text.style.height = "auto"; text.style.height = text.scrollHeight + "px"; }
+
+async function ask(value) {
+  const image = photo, chat = history;
+  $("welcome").hidden = true;
+  addMessage("user", value, image);
+  const question = { role: "user", content: image
+    ? [{ type: "text", text: value || "What is in this photo?" }, { type: "image_url", image_url: { url: image } }]
+    : value };
+  text.value = ""; resize(); setPhoto(null);
+  const body = addMessage("ai", "Thinking…");
+  body.classList.add("waiting");
+  const control = running = new AbortController();
+  send.textContent = "Stop";
+  let answer = "", problem = "", finished = false;
+  try {
+    const res = await fetch("/chat", {
+      method: "POST", signal: control.signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messages: [...chat, question], think: $("think").checked }),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    for (;;) {
+      const { value: chunk, done } = await reader.read();
+      if (done) break;
+      buffer += chunk;
+      const lines = buffer.split("\n");
+      buffer = lines.pop();
+      for (const line of lines) {
+        if (!line.startsWith("data:")) continue;
+        const data = line.slice(5).trim();
+        if (data === "[DONE]") { finished = true; continue; }
+        const event = JSON.parse(data);
+        if (event.error) throw new Error(event.error.message || "NVIDIA returned an error.");
+        const choice = event.choices?.[0];
+        if (choice?.finish_reason) finished = true;
+        if (choice?.finish_reason === "length") problem = "The answer was cut off because it got too long.";
+        if (choice?.delta?.content) {
+          const atEnd = main.scrollHeight - main.scrollTop - main.clientHeight < 60;
+          answer += choice.delta.content;
+          body.classList.remove("waiting");
+          render(body, answer);
+          if (atEnd) main.scrollTop = main.scrollHeight;
+        }
+      }
+    }
+    if (!finished) problem = "The connection dropped before the answer finished.";
+    else if (!answer && !problem) problem = "The AI sent an empty answer. Try again.";
+  } catch (e) {
+    problem = e.name === "AbortError" ? "Stopped." : e.message;
+  }
+  if (answer) chat.push(question, { role: "assistant", content: answer });
+  else body.parentElement.remove();
+  if (running !== control) return;  // "New chat" was pressed meanwhile
+  if (problem) addMessage(problem === "Stopped." ? "waiting" : "error", problem);
+  running = null;
+  send.textContent = "Send";
+  text.focus();
+}
+
+$("form").onsubmit = e => {
+  e.preventDefault();
+  if (running) return running.abort();
+  const value = text.value.trim();
+  if (value || photo) ask(value);
+};
+text.oninput = resize;
+text.onkeydown = e => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    if (!running) $("form").requestSubmit();
+  }
+};
+$("ideas").onclick = e => { if (e.target.tagName === "BUTTON" && !running) ask(e.target.textContent); };
+$("add").onclick = () => $("file").click();
+$("unphoto").onclick = () => setPhoto(null);
+$("file").onchange = e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  if (file.size > 10 * 1024 * 1024) { setPhoto(null); return addMessage("error", "Choose a photo smaller than 10 MB."); }
+  const reader = new FileReader();
+  reader.onload = () => setPhoto(reader.result);
+  reader.readAsDataURL(file);
+};
+$("new").onclick = () => {
+  const old = running;
+  running = null;
+  old?.abort();
+  history = [];
+  log.replaceChildren();
+  $("welcome").hidden = false;
+  send.textContent = "Send";
+  setPhoto(null);
+  text.focus();
+};
+</script>
+</body>
+</html>
